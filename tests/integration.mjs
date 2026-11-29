@@ -169,6 +169,27 @@ await import('./attachment-http.mjs').then(m=>m.run({sql}));
  }finally{globalThis.fetch=previous;}
 }
 
+await sql.exec(fs.readFileSync('supabase/migrations/20261129143500_discard_officer_draft.sql','utf8'));
+{
+ const day='2026-11-29', data=blank(day);
+ await post('login',{rg:'99998',password});
+ await post('discardOfficerDraft',{date,version:5},409);
+ data.notes='Versão de teste descartada';
+ const first=await post('save',{date:day,version:0,data});
+ await post('discardOfficerDraft',{date:day,version:first.version+1},409);
+ await post('login',{rg:'99997',password});
+ await post('discardOfficerDraft',{date:day,version:first.version},403);
+ await post('login',{rg:'99998',password});
+ await post('discardOfficerDraft',{date:day,version:first.version});
+ assert.equal(await (await get('op=book&date='+day)).json(),null);
+ assert.equal((await (await get('op=history&date='+day)).json()).length,1);
+ await post('save',{date:day,version:first.version,data},409);
+ await post('login',{rg:'99997',password});
+ const second=await post('save',{date:day,version:0,data:blank(day)});
+ assert.equal(second.version,first.version+1);
+ assert.equal((await (await get('op=book&date='+day)).json()).author,'99997');
+ assert.equal((await get('op=pdf&date='+day+'&version='+first.version)).status,200);
+}
 await sql.close();
 
 await import('./personnel-events.mjs');
