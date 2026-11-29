@@ -190,6 +190,30 @@ await sql.exec(fs.readFileSync('supabase/migrations/20261129143500_discard_offic
  assert.equal((await (await get('op=book&date='+day)).json()).author,'99997');
  assert.equal((await get('op=pdf&date='+day+'&version='+first.version)).status,200);
 }
+await sql.exec(fs.readFileSync('supabase/migrations/20261129150000_discard_all_book_drafts.sql','utf8'));
+{
+ const day='2026-11-28', owner='99996';
+ const entries=[['nautica','nautical','nautical'],['ssmt','ssmt','ssmt'],['supervisor','supervisor','supervisor'],['adjunto','adjunto','adjunto']];
+ await post('login',{rg:owner,password});
+ for(const [kind,table,op] of entries){
+  const existing=(await sql.query(`SELECT data FROM livros.${table}_books LIMIT 1`)).rows[0];
+  const payload=JSON.stringify({...JSON.parse(existing.data),date:day,
+   ...(table==='nautical'?{purchases:[{id:'draft-fuel',equipment:'AMA',fuel:'Gasolina',liters:5,receipt:''}]}:{})});
+  const create=rg=>sql.query(`INSERT INTO livros.${table}_books(date,author,author_name,version,status,data,actor,updated,pdf)
+   VALUES($1,$2,'Teste',1,'Rascunho',$3,$2,'2026-11-28T20:00:00Z','') RETURNING version`,[day,rg,payload]);
+  assert.equal((await create(owner)).rows[0].version,1);
+  assert.equal((await (await get(`op=${op}Book&date=${day}`)).json()).discardable,true);
+  await post('discardBookDraft',{kind,date:day,version:2},409);
+  await post('discardBookDraft',{kind,date:day,version:1});
+  assert.equal(await (await get(`op=${op}Book&date=${day}`)).json(),null);
+  if(table==='nautical') assert.equal((await sql.query('SELECT id FROM livros.nautical_purchases WHERE date=$1',[day])).rows.length,0);
+  assert.equal((await create('99998')).rows[0].version,2);
+  await post('discardBookDraft',{kind,date:day,version:2},403);
+  const history=await (await get(`op=${op}History&date=${day}`)).json();
+  assert.equal(history.find(row=>row.version===1).actor,owner);
+  assert.equal((await get(`op=${op}Pdf&date=${day}&version=1`)).status,200);
+ }
+}
 await sql.close();
 
 await import('./personnel-events.mjs');

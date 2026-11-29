@@ -151,3 +151,7 @@ O repositório inclui a aplicação completa, tests/integration.mjs, tests/nauti
 ## Descarte de rascunho do Oficial de Dia — 29/11/2026
 - O autor ou administrador pode descartar um rascunho nunca assinado. O registro ativo é removido e o dia pode ser preenchido por outro usuário autorizado. Histórico e auditoria são preservados.
 - A migração discard_officer_draft mantém o bloqueio de livros assinados e conferidos, inclusive se houver assinatura em versão anterior, e garante que a numeração continue após o descarte.
+
+## Descarte de rascunhos nos cinco livros
+- A ação de descarte é compartilhada por Oficial de Dia, Náutica, SSMT, Supervisor e Adjunto. O autor ou administrador libera a data quando não há assinatura atual nem anterior. O popup de saída também permite abandonar alterações locais sem salvar.
+- A migração discard_all_book_drafts atualiza os quatro gatilhos restantes e remove apenas os lançamentos de compras derivados do rascunho descartado. As revisões preservam os dados e o PDF histórico identifica seu autor.

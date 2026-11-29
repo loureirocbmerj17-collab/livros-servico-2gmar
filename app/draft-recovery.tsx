@@ -19,7 +19,7 @@ export function SigningChecklist({issues}:{issues:string[]}){return <div classNa
 type LeaveHandler=(next:()=>void)=>boolean;
 let activeLeave:LeaveHandler|undefined;
 export function requestBookExit(next:()=>void,dirty=false){if(activeLeave?.(next))return false;if(dirty&&!confirm("Há alterações não salvas. Deseja sair?"))return false;next();return true;}
-export function useUnsignedExit(enabled:boolean,save:()=>Promise<boolean>,sign:()=>void){
+export function useUnsignedExit(enabled:boolean,save:()=>Promise<boolean>,sign:()=>void,discard?:()=>Promise<boolean>,releasesDate=false){
  const [next,setNext]=useState<(()=>void)|null>(null),[saving,setSaving]=useState(false);
  useEffect(()=>{
   if(!enabled)return;
@@ -29,5 +29,5 @@ export function useUnsignedExit(enabled:boolean,save:()=>Promise<boolean>,sign:(
   if(typeof window!=='undefined')window.addEventListener?.('beforeunload',warn);
   return ()=>{if(activeLeave===handle)activeLeave=undefined;if(typeof window!=='undefined')window.removeEventListener?.('beforeunload',warn);};
  },[enabled]);
- return next&&<div className="overlay"><section className="modal" role="dialog" aria-modal="true" aria-label="Falta a assinatura"><h2>Este livro ainda precisa da sua assinatura</h2><button disabled={saving} onClick={()=>{setNext(null);sign();}}>Ir para a assinatura</button><button disabled={saving} onClick={async()=>{setSaving(true);const ok=await save();setSaving(false);setNext(null);if(ok)next();}}>Sim, sair e salvar rascunho. Irei assinar depois.</button><button disabled={saving} onClick={()=>setNext(null)}>Continuar preenchendo</button></section></div>;
+ return next&&<div className="overlay"><section className="modal" role="dialog" aria-modal="true" aria-label="Falta a assinatura"><h2>Este livro ainda precisa da sua assinatura</h2><button disabled={saving} onClick={()=>{setNext(null);sign();}}>Ir para a assinatura</button><button disabled={saving} onClick={async()=>{setSaving(true);const ok=await save();setSaving(false);setNext(null);if(ok)next();}}>Sim, sair e salvar rascunho. Irei assinar depois.</button><button disabled={saving} onClick={()=>setNext(null)}>Continuar preenchendo</button>{discard&&<><button type="button" disabled={saving} onClick={async()=>{setSaving(true);try{const ok=await discard();setNext(null);if(ok)next();}finally{setSaving(false);}}}>{releasesDate?'Sair e descartar rascunho':'Sair sem salvar alterações'}</button>{releasesDate&&<p>Descartar o rascunho libera a data para outro responsável. A versão descartada fica no histórico.</p>}</>}</section></div>;
 }
