@@ -74,7 +74,7 @@ export async function GET(req:Request){try{
  if(op==='monthPdf'){if((url.searchParams.get('type')||'officer')!=='officer')fail('Este tipo de livro ainda não está disponível.',400);const month=url.searchParams.get('month')||'';if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Mês inválido.');const records=(await db().prepare('SELECT date,author,author_name,status,version,data,signature,review,updated FROM books WHERE date LIKE ? ORDER BY date').bind(month+'-%').all()).results;if(!records.length)fail('Nenhum livro salvo neste mês.',404);const bytes=await makeMonthlyPdf(month,records,undefined,makePdf);return downloadPdf(bytes,`Livro-Oficial-${month}.pdf`);}
  if(op==='book'){const book=await db().prepare('SELECT date,author,author_name,version,status,data,signature,review,updated FROM books WHERE date=?').bind(date).first<any>();return json(book?{...book,data:JSON.parse(book.data)}:null);}
  if(op==='history')return json((await db().prepare('SELECT version,actor,updated,status,data,signature,review FROM revisions WHERE date=? ORDER BY version DESC').bind(date).all()).results);
- if(op==='pdf'){const version=url.searchParams.get('version');const b=await db().prepare(version?'SELECT r.*,b.author,b.author_name FROM revisions r JOIN books b ON b.date=r.date WHERE r.date=? AND r.version=?':'SELECT * FROM books WHERE date=?').bind(...(version?[date,Number(version)]:[date])).first<any>();if(!b)fail('PDF não encontrado.',404);const bytes=Uint8Array.from(atob(await makePdf(b)),c=>c.charCodeAt(0));return downloadPdf(bytes,`Livro-Oficial-${date}${version?'-v'+Number(version):''}.pdf`);}
+ if(op==='pdf'){const version=url.searchParams.get('version');const b=await db().prepare(version?"SELECT r.*, CASE WHEN r.status='Rascunho' THEN r.actor ELSE b.author END AS author, CASE WHEN r.status='Rascunho' AND b.author IS DISTINCT FROM r.actor THEN trim(concat_ws(' ',u.rank,u.name)) ELSE b.author_name END AS author_name FROM revisions r LEFT JOIN books b ON b.date=r.date LEFT JOIN users u ON u.rg=r.actor WHERE r.date=? AND r.version=?":'SELECT * FROM books WHERE date=?').bind(...(version?[date,Number(version)]:[date])).first<any>();if(!b)fail('PDF não encontrado.',404);const bytes=Uint8Array.from(atob(await makePdf(b)),c=>c.charCodeAt(0));return downloadPdf(bytes,`Livro-Oficial-${date}${version?'-v'+Number(version):''}.pdf`);}
  fail('Operação desconhecida.',404);
  }catch(e:any){if(!e.status)console.error('service_failure',{code:typeof e.code==='string'&&/^[A-Z0-9_]{1,60}$/.test(e.code)?e.code:'UNKNOWN'});return json({error:e.status?e.message:'Não foi possível concluir a operação. Tente novamente ou contate a administração.'},e.status||500);}}
 export async function POST(req:Request){try{
@@ -138,9 +138,31 @@ export async function POST(req:Request){try{
  if(email&&(email.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)))fail('Informe um e-mail válido.');
  const emailChanged=email!==(old?.email||'');
  await db().batch([db().prepare('INSERT INTO users(rg,name,role,password,active,rank,first_login,email) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(rg) DO UPDATE SET name=excluded.name,role=excluded.role,password=excluded.password,active=excluded.active,rank=excluded.rank,first_login=excluded.first_login,email=excluded.email').bind(rg,String(b.name).slice(0,150),b.role,pw,b.active?1:0,String(b.rank??old?.rank??'').slice(0,60),chosen===rg?true:old?.first_login||false,email),...(emailChanged?[db().prepare('DELETE FROM livros.password_resets WHERE rg=?').bind(rg)]:[]),db().prepare('DELETE FROM sessions WHERE rg=?').bind(rg),db().prepare('INSERT INTO admin_log(actor,action,updated) VALUES(?,?,?)').bind(u.rg,`Usuário ${rg}: perfil ${b.role}; ativo ${!!b.active}; senha alterada ${!!b.password}; e-mail alterado ${emailChanged}`,new Date().toISOString())]);return json({ok:true});}
- if(!['save','sign','review'].includes(op))fail('Operação desconhecida.');
+ if(!['save','sign','review','discardOfficerDraft'].includes(op))fail('Operação desconhecida.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(b.date)||isNaN(Date.parse(b.date))||new Date(b.date).toISOString().slice(0,10)!==b.date)fail('Data inválida.');
  const old=await db().prepare('SELECT * FROM books WHERE date=?').bind(b.date).first<any>();
+ if(op==='discardOfficerDraft'){
+  if(!old || old.version!==b.version) fail('O livro mudou. Reabra o serviço para ver a versão atual.',409);
+  if(old.author!==u.rg && u.role!=='admin') fail('Somente o autor ou a administração pode descartar o rascunho.',403);
+  const discarded=await db().prepare(`
+   WITH removed AS (
+    DELETE FROM livros.books AS book
+    WHERE date=? AND version=? AND author=? AND status='Rascunho'
+      AND signature IS NULL AND review IS NULL
+      AND NOT EXISTS (SELECT 1 FROM livros.revisions r WHERE r.date=book.date
+                      AND (r.status<>'Rascunho' OR r.signature IS NOT NULL OR r.review IS NOT NULL))
+    RETURNING date,author,version
+   )
+   INSERT INTO admin_log(actor,action,updated)
+   SELECT ?, 'Rascunho do Oficial de Dia descartado: ' || date ||
+             ' · autor RG ' || author || ' · v' || version ||
+             ' · motivo: não sou o responsável', ?
+   FROM removed RETURNING id
+  `).bind(b.date,b.version,old.author,u.rg,new Date().toISOString()).first();
+  if(!discarded) fail('Só é possível descartar um rascunho sem assinatura, conferência ou versão anterior assinada.',409);
+  return json({ok:true});
+ }
+ if(!old && b.version!==0) fail('Este rascunho foi descartado. Reabra o serviço para começar novamente.',409);
  if(old?.status==='Conferido')fail('O livro já foi conferido e está bloqueado.',409);
  if(old&&old.version!==b.version)fail('Outra alteração foi salva. Reabra o livro para carregar a versão atual.',409);
  if(op!=='review'&&old&&old.author!==u.rg)fail('Apenas o autor pode editar este livro.',403);
@@ -165,9 +187,10 @@ export async function POST(req:Request){try{
  if(op==='review'){const deps=dependencies((await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(b.date).all()).results,old.author);if(deps.some(d=>!d.complete))fail('Conferência bloqueada. Livros pendentes de visto do Oficial de Dia: '+deps.filter(d=>!d.complete).map(d=>d.name).join(', '),409);}
  if(op==='sign'){if(!readDrawing(b.drawing))fail('Desenhe sua assinatura antes de confirmar.');data.signatureDrawing=b.drawing;const issues=validateBook(data);if(issues.length)fail(issues.join(' '));}
  if(op==='sign'||op==='review'){if(!b.password||!await check(b.password,u.password))fail('Confirme sua senha para assinar.',401);}
- const now=new Date().toISOString(),version=(old?.version||0)+1,digest=await hash(JSON.stringify(data));
+ const now=new Date().toISOString(),digest=await hash(JSON.stringify(data));
  const attestation=`${personLabel(u)} - RG ${u.rg} | ${now} | SHA-256 ${digest}${op==='review'?' | Supervisor, Adjunto, Náutica e SSMT: assinados e conferidos pelo Oficial de Dia.':''}`;
+ let version=(old?.version||0)+1;
  const next:any={date:b.date,author:old?.author||u.rg,author_name:old?.author_name||personLabel(u),version,status:op==='review'?'Conferido':op==='sign'?'Assinado':'Rascunho',data:JSON.stringify(data),signature:op==='review'?old.signature:op==='sign'?attestation:null,review:op==='review'?attestation:null,actor:u.rg,updated:now};next.pdf='';
- if(old){const r=await db().prepare('UPDATE books SET version=?,status=?,data=?,signature=?,review=?,actor=?,updated=?,pdf=? WHERE date=? AND version=? AND status<>?').bind(version,next.status,next.data,next.signature,next.review,u.rg,now,next.pdf,b.date,b.version,'Conferido').run();if(!r.meta.changes)fail('A versão mudou. Reabra o livro.',409);}else{try{await db().prepare('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(next.date,next.author,next.author_name,version,next.status,next.data,next.signature,next.review,u.rg,now,next.pdf).run();}catch{fail('Já existe livro nesta data. Consulte o acervo.',409);}}
+ if(old){const r=await db().prepare('UPDATE books SET version=?,status=?,data=?,signature=?,review=?,actor=?,updated=?,pdf=? WHERE date=? AND version=? AND status<>?').bind(version,next.status,next.data,next.signature,next.review,u.rg,now,next.pdf,b.date,b.version,'Conferido').run();if(!r.meta.changes)fail('A versão mudou. Reabra o livro.',409);}else{try{const inserted=await db().prepare('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING version').bind(next.date,next.author,next.author_name,version,next.status,next.data,next.signature,next.review,u.rg,now,next.pdf).first<{version:number}>();version=inserted!.version;}catch{fail('Já existe livro nesta data. Consulte o acervo.',409);}}
  return json({ok:true,version,status:next.status});
  }catch(e:any){if(!e.status)console.error('service_failure',{code:typeof e.code==='string'&&/^[A-Z0-9_]{1,60}$/.test(e.code)?e.code:'UNKNOWN'});return json({error:e.status?e.message:'Não foi possível concluir a operação. Tente novamente ou contate a administração.'},e.status||500);}}
