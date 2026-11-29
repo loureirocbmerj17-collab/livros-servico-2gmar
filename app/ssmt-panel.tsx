@@ -44,14 +44,34 @@ export default function SsmtPanel({user,onDirty,initialDate}:{initialDate?:strin
  function collection(key:string,title:string,fields:Field[],blank:()=>any){return <><div className="panel-header"><h2>{title}</h2>{editable&&<button onClick={()=>update(key,[...data[key],{id:crypto.randomUUID(),...blank()}])}><Plus size={16}/> Adicionar</button>}</div>{data[key].length===0&&<p className="empty-inline">Nenhum registro neste serviço.</p>}{data[key].map((r:any,i:number)=><article className="nautical-row" key={r.id}><div className="grid2">{fields.map(f=>input(f,r[f.key],v=>update(key,data[key].map((a:any,n:number)=>n===i?{...a,[f.key]:v}:a)),!editable))}</div>{editable&&<button className="textbutton" onClick={()=>update(key,data[key].filter((_:any,n:number)=>n!==i))}>Remover lançamento</button>}</article>)}</>}
  const select=(key:string,label:string,options:any[]):Field=>({key,label,type:'select',options});
  const eqField=select('equipment','Equipamento',equipmentOptions),fuelField=select('fuel','Combustível',fuelTypes.map(v=>({value:v,label:v})));
- const exitPrompt=useUnsignedExit(editable&&(dirty||book?.status==='Rascunho'),async()=>!dirty||await persist('save'),()=>setTab(3));
+ const canDiscard=book?.status==='Rascunho'&&book.discardable!==false&&(book.author===user.rg||user.role==='admin');
+ async function discardAndExit() {
+  if(canDiscard){
+   const ok=await run(async()=>{await api('discardBookDraft',{kind:'ssmt',date,version:book.version});});
+   if(!ok)return false;
+   setList(current=>current.filter(entry=>entry.date!==date));
+  }
+  draft.clear();
+  setBook(null);
+  setData(null);
+  setDirty(false);
+  setEditing(false);
+  setHistory([]);
+  setWhatsapp('');
+  return true;
+ }
+ async function discardDraft(){
+  if(!confirm('Descartar este rascunho e liberar a data? A versão descartada fica no histórico.'))return;
+  if(await discardAndExit())setNotice('Rascunho descartado. Data liberada para novo preenchimento.');
+ }
+ const exitPrompt=useUnsignedExit(editable&&(dirty||book?.status==='Rascunho'),async()=>!dirty||await persist('save'),()=>setTab(3),discardAndExit,canDiscard);
  return <div className="nautical-module">{exitPrompt}<div className="heading"><div><span className="eyebrow">2º GMAR · BARRA DA TIJUCA</span><h1><Anchor size={30}/> Livro da SSMT</h1><p>Parte diária do encarregado de motoristas.</p></div></div>
  {whatsapp&&<section className="panel form-panel"><h2>Resumo para WhatsApp</h2><textarea aria-label="Resumo para WhatsApp" rows={12} readOnly value={whatsapp}/><button onClick={()=>run(async()=>{await navigator.clipboard.writeText(whatsapp);setNotice('Resumo copiado.');})}>Copiar resumo</button><button onClick={()=>setWhatsapp('')}>Fechar</button></section>}
  {error&&<div className="alert error" role="alert">{error}</div>}{notice&&<div className="alert success" role="status">{notice}</div>}
  {!data?<><section className="start-card"><Anchor size={36}/><div><h2>Escolha o dia do serviço</h2><p>Importe a escala e recupere o último serviço registrado.</p></div><div className="start-controls"><label>Data do serviço<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><button className="primary" disabled={busy||!date} onClick={()=>open(date)}>{busy?'Carregando…':'Abrir serviço'}</button></div></section><section className="panel form-panel"><h2>{user.role==='enlisted'?'Livros da SSMT':'Serviços da SSMT'}</h2>{!list.length&&<p>Nenhum serviço registrado ainda.</p>}{list.map(r=><div className="nautical-list-row" key={r.date}><div><b>{dateBR(r.date)}</b><p>{r.author_name} · {r.status} · v{r.version}</p></div><button onClick={()=>open(r.date)} disabled={busy}>Abrir livro</button></div>)}</section></>:<>
  <button className="textbutton" disabled={busy} onClick={()=>requestBookExit(()=>{setData(null);setDirty(false);})}><ArrowLeft size={16}/> Voltar aos serviços</button>
  <section className="nautical-summary"><div><span>Serviço</span><b>{dateBR(date)} → {dateBR(data.endDate)}</b></div><div><span>Situação</span><b>{book?.status||'Novo rascunho'}{book?' · v'+book.version:''}</b></div><div><span>Viaturas conferidas no SISGEO</span><b>{data.inventory.filter((v:any)=>v.sisgeo).length} / {data.inventory.length}</b></div></section>
- <div className="book-actions">{book&&<><button disabled={busy} onClick={()=>download()}><FileDown size={16}/> Baixar PDF</button>{book.signature&&<button onClick={()=>setWhatsapp(ssmtSummary(book))}>Resumo para WhatsApp</button>}<button disabled={busy} onClick={()=>run(async()=>setHistory(await api('ssmtHistory',undefined,{date})))}><History size={16}/> Histórico</button></>}{dirty&&<span className="dirty">Alterações não salvas</span>}</div>
+ <div className="book-actions">{canDiscard&&<button type="button" disabled={busy} onClick={discardDraft}>Descartar rascunho — não sou o responsável</button>}{book&&<><button disabled={busy} onClick={()=>download()}><FileDown size={16}/> Baixar PDF</button>{book.signature&&<button onClick={()=>setWhatsapp(ssmtSummary(book))}>Resumo para WhatsApp</button>}<button disabled={busy} onClick={()=>run(async()=>setHistory(await api('ssmtHistory',undefined,{date})))}><History size={16}/> Histórico</button></>}{dirty&&<span className="dirty">Alterações não salvas</span>}</div>
  {book&&<div className="book-review-notice"><div><strong>{book.status==='Rascunho'?'Rascunho salvo · aguardando assinatura do responsável':book.status==='Conferido'?'Chefe e Oficial de Dia conferiram · edição bloqueada':book.review?.rg?'Aguardando conferência do chefe':book.review?.chief?'Aguardando visto do Oficial de Dia':'Chefe e Oficial de Dia podem conferir em qualquer ordem'}</strong><p>{book.status==='Rascunho'?'O autor pode continuar preenchendo ou assinar diretamente. Ao assinar, as pendências serão indicadas.':book.status==='Conferido'?'As assinaturas e o histórico estão preservados.':'O livro abre em modo de leitura. Uma retificação exige nova assinatura do responsável.'}</p></div>{!editing&&book.author===user.rg&&book.status==='Assinado'&&!book.review&&<button disabled={busy} onClick={()=>run(async()=>{const r=await api('ssmtBook',undefined,{date});if(r.status==='Conferido')throw Error('Livro já conferido.');const c=await api('ssmtContext',undefined,{date});setBook(r);setData({...r.data,dayCrew:r.data.manualRosterId?r.data.dayCrew:c.blank.dayCrew,servicePersonnel:c.roster.found?c.blank.servicePersonnel:r.data.servicePersonnel});setRoster(c.roster);setEditing(true);setDirty(false);})}>Retificar livro</button>}</div>}
  {draft.panel}{editing&&<ReadingWarnings data={data}/>}<nav className="nautical-tabs" aria-label="Seções do livro">{ssmtSections.map((s,i)=><button key={s} className={tab===i?'active':''} onClick={()=>setTab(i)}>{i+1}. {s}</button>)}</nav>
  <section className="panel form-panel">

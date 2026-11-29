@@ -40,13 +40,33 @@ export default function SupervisorPanel({user,onDirty,initialDate,kind='supervis
  const postsOptions=beachPosts.map(p=>({value:p,label:p}));
  let effective:any[]=data?.posts||[];try{if(data)effective=effectivePosts(data.posts,data.movements);}catch{}
  function weather(i:number,key:string,value:string){update('weather',data.weather.map((w:any,j:number)=>j===i?{...w,[key]:value}:w));if(['wave','wind','air'].includes(key)&&data.weatherStatus==='correta')update('weatherStatus','manual');}
- const exitPrompt=useUnsignedExit(editable&&(dirty||book?.status==='Rascunho'),async()=>!dirty||await persist('save'),()=>setTab(sections.length-1));
+ const canDiscard=book?.status==='Rascunho'&&book.discardable!==false&&(book.author===user.rg||user.role==='admin');
+ async function discardAndExit() {
+  if(canDiscard){
+   const ok=await run(async()=>{await api('discardBookDraft',{kind:kind,date,version:book.version});});
+   if(!ok)return false;
+   setList(current=>current.filter(entry=>entry.date!==date));
+  }
+  draft.clear();
+  setBook(null);
+  setData(null);
+  setDirty(false);
+  setEditing(false);
+  setHistory([]);
+  setWhatsapp('');
+  return true;
+ }
+ async function discardDraft(){
+  if(!confirm('Descartar este rascunho e liberar a data? A versão descartada fica no histórico.'))return;
+  if(await discardAndExit())setNotice('Rascunho descartado. Data liberada para novo preenchimento.');
+ }
+ const exitPrompt=useUnsignedExit(editable&&(dirty||book?.status==='Rascunho'),async()=>!dirty||await persist('save'),()=>setTab(sections.length-1),discardAndExit,canDiscard);
  return <div className="nautical-module">{exitPrompt}<div className="heading"><div><span className="eyebrow">2º GMAR · BARRA DA TIJUCA</span><h1><Anchor size={30}/> Livro do {title}</h1><p>{isAdjunto?'Parte diária do Adjunto ao Oficial de Dia.':'Escala, condições do mar, ativação e passagem do serviço.'}</p></div></div>
  {error&&<div className="alert error" role="alert">{error}</div>}{notice&&<div className="alert success" role="status">{notice}</div>}
  {!data&&<><section className="start-card"><Anchor size={36}/><div><h2>Escolha o dia do serviço</h2><p>Importe a escala e recupere o último serviço registrado.</p></div><div className="start-controls"><label>Data do serviço<input type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></label><button className="primary" disabled={busy||!selectedDate} onClick={()=>open(selectedDate)}>{busy?'Carregando…':'Abrir serviço'}</button></div></section><section className="panel form-panel"><h2>Serviços do {isAdjunto?'Adjunto':'Supervisor'}</h2>{!list.length&&<p>Nenhum serviço registrado ainda.</p>}{list.map(b=><div className="nautical-list-row" key={b.date}><div><b>{br(b.date)}</b><p>{b.author_name} · {b.status} · v{b.version}</p></div><button onClick={()=>open(b.date)} disabled={busy}>Abrir livro</button></div>)}</section></>}
  {data&&<><button className="textbutton" disabled={busy} onClick={()=>requestBookExit(()=>{draft.clear();setData(null);setBook(null);setDirty(false);setEditing(false);setWhatsapp('');run(async()=>{setList(await api('supervisorList'));});})}><ArrowLeft size={16}/>Voltar aos serviços</button>
  <section className="nautical-summary"><div><span>Serviço</span><b>{br(date)} → {br(data.endDate)}</b></div><div><span>Situação</span><b>{book?.status||'Novo rascunho'}{book?' · v'+book.version:''}</b></div><div><span>Responsável</span><b>{data.responsible?name(data.responsible):'Não definido'}</b></div></section>
- {draft.panel}<section className="panel form-panel"><div className="row">{book&&<button disabled={busy} onClick={()=>run(async()=>{await downloadBook({op:'supervisorPdf',date});})}>Baixar PDF</button>}{book&&<button disabled={busy} onClick={()=>run(async()=>{setHistory(await api('supervisorHistory',undefined,{date}));})}>Histórico</button>}</div>
+ {draft.panel}<section className="panel form-panel"><div className="row">{book&&<button disabled={busy} onClick={()=>run(async()=>{await downloadBook({op:'supervisorPdf',date});})}>Baixar PDF</button>}{book&&<button disabled={busy} onClick={()=>run(async()=>{setHistory(await api('supervisorHistory',undefined,{date}));})}>Histórico</button>}{canDiscard&&<button type="button" disabled={busy} onClick={discardDraft}>Descartar rascunho — não sou o responsável</button>}</div>
  {book&&book.status==='Assinado'&&!editing&&<div className="book-review-notice"><p>Livro assinado, aguardando o visto do Oficial de Dia. Toda retificação gera histórico e exige nova assinatura.</p>{book.author===user.rg&&<button onClick={()=>setEditing(true)}>Retificar livro</button>}</div>}{book?.status==='Conferido'&&<p>Conferido pelo Oficial de Dia. Edição bloqueada.</p>}
  {history.map(h=><p key={h.version}>v{h.version} · {h.status} · RG {h.actor} · {h.updated} <button onClick={()=>run(async()=>{await downloadBook({op:'supervisorPdf',date,version:String(h.version)});})}>PDF desta versão</button></p>)}
  <div className="grid2">{field((isAdjunto?'Adjunto':'Supervisor')+' responsável',data.responsible,v=>update('responsible',v),'text',options)}<p>Oficial de Dia: {data.officerRg?name(data.officerRg):'Escala indisponível. O oficial poderá registrar substituição justificada ao conferir.'}</p></div>

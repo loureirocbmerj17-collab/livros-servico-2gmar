@@ -1,4 +1,5 @@
-import {canonicalAttachments} from '../../attachment-server';
+import {attachmentKind} from '../../attachment-model';
+import {bookTables,canonicalAttachments} from '../../attachment-server';
 import {personalDrafts} from '../../notifications';
 import {applyPersonnelEvents} from '../../personnel-events';
 import {captureScale} from '../../service-policy';
@@ -72,7 +73,7 @@ export async function GET(req:Request){try{
  if(op==='list')return json((await db().prepare('SELECT date,author,author_name,version,status,updated FROM books ORDER BY date DESC').all()).results);
  const date=url.searchParams.get('date');
  if(op==='monthPdf'){if((url.searchParams.get('type')||'officer')!=='officer')fail('Este tipo de livro ainda não está disponível.',400);const month=url.searchParams.get('month')||'';if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Mês inválido.');const records=(await db().prepare('SELECT date,author,author_name,status,version,data,signature,review,updated FROM books WHERE date LIKE ? ORDER BY date').bind(month+'-%').all()).results;if(!records.length)fail('Nenhum livro salvo neste mês.',404);const bytes=await makeMonthlyPdf(month,records,undefined,makePdf);return downloadPdf(bytes,`Livro-Oficial-${month}.pdf`);}
- if(op==='book'){const book=await db().prepare('SELECT date,author,author_name,version,status,data,signature,review,updated FROM books WHERE date=?').bind(date).first<any>();return json(book?{...book,data:JSON.parse(book.data)}:null);}
+ if(op==='book'){const book=await db().prepare("SELECT b.date,b.author,b.author_name,b.version,b.status,b.data,b.signature,b.review,b.updated,(b.status='Rascunho' AND b.signature IS NULL AND b.review IS NULL AND NOT EXISTS (SELECT 1 FROM livros.revisions r WHERE r.date=b.date AND (r.status<>'Rascunho' OR r.signature IS NOT NULL OR r.review IS NOT NULL))) AS discardable FROM books b WHERE b.date=?").bind(date).first<any>();return json(book?{...book,data:JSON.parse(book.data)}:null);}
  if(op==='history')return json((await db().prepare('SELECT version,actor,updated,status,data,signature,review FROM revisions WHERE date=? ORDER BY version DESC').bind(date).all()).results);
  if(op==='pdf'){const version=url.searchParams.get('version');const b=await db().prepare(version?"SELECT r.*, CASE WHEN r.status='Rascunho' THEN r.actor ELSE b.author END AS author, CASE WHEN r.status='Rascunho' AND b.author IS DISTINCT FROM r.actor THEN trim(concat_ws(' ',u.rank,u.name)) ELSE b.author_name END AS author_name FROM revisions r LEFT JOIN books b ON b.date=r.date LEFT JOIN users u ON u.rg=r.actor WHERE r.date=? AND r.version=?":'SELECT * FROM books WHERE date=?').bind(...(version?[date,Number(version)]:[date])).first<any>();if(!b)fail('PDF não encontrado.',404);const bytes=Uint8Array.from(atob(await makePdf(b)),c=>c.charCodeAt(0));return downloadPdf(bytes,`Livro-Oficial-${date}${version?'-v'+Number(version):''}.pdf`);}
  fail('Operação desconhecida.',404);
@@ -110,6 +111,32 @@ export async function POST(req:Request){try{
   try { return json({found:true,...await loadSisgeo(b.date)}); }
   catch(e:any) { return json({found:false,message:e.message}); }
  }
+ if(op==='discardOfficerDraft'||op==='discardBookDraft'){
+  const kind=op==='discardOfficerDraft'?'officer':attachmentKind(b.kind);
+  if(kind==='officer'&&u.role==='enlisted')fail('Este acesso é restrito aos oficiais.',403);
+  if(typeof b.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.date)||!Number.isSafeInteger(b.version)||b.version<1)fail('Data ou versão de rascunho inválida.');
+  const [table,revisions]=bookTables[kind];
+  const old=await db().prepare(`SELECT author,version FROM livros.${table} WHERE date=?`).bind(b.date).first<{author:string,version:number}>();
+  if(!old || old.version!==b.version) fail('O livro mudou. Reabra o serviço para ver a versão atual.',409);
+  if(old.author!==u.rg && u.role!=='admin') fail('Somente o autor ou a administração pode descartar o rascunho.',403);
+  const discarded=await db().prepare(`
+   WITH removed AS (
+    DELETE FROM livros.${table} AS book
+    WHERE date=? AND version=? AND author=? AND status='Rascunho'
+      AND signature IS NULL AND review IS NULL
+      AND NOT EXISTS (SELECT 1 FROM livros.${revisions} r WHERE r.date=book.date
+                      AND (r.status<>'Rascunho' OR r.signature IS NOT NULL OR r.review IS NOT NULL))
+    RETURNING date,author,version
+   )
+   INSERT INTO admin_log(actor,action,updated)
+   SELECT ?, 'Rascunho descartado (' || ? || '): ' || date ||
+             ' · autor RG ' || author || ' · v' || version ||
+             ' · motivo: não sou o responsável', ?
+   FROM removed RETURNING id
+  `).bind(b.date,b.version,old.author,u.rg,kind,new Date().toISOString()).first();
+  if(!discarded) fail('Só é possível descartar um rascunho sem assinatura, conferência ou versão anterior assinada.',409);
+  return json({ok:true});
+ }
  if(typeof op==='string'&&op.startsWith('adjunto'))return json(await adjuntoPost(op,u,b,nauticalContext()));
  if(typeof op==='string'&&op.startsWith('supervisor'))return json(await supervisorPost(op,u,b,nauticalContext()));
  if(typeof op==='string'&&op.startsWith('ssmt'))return json(await ssmtPost(op,u,b,nauticalContext()));
@@ -138,30 +165,9 @@ export async function POST(req:Request){try{
  if(email&&(email.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)))fail('Informe um e-mail válido.');
  const emailChanged=email!==(old?.email||'');
  await db().batch([db().prepare('INSERT INTO users(rg,name,role,password,active,rank,first_login,email) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(rg) DO UPDATE SET name=excluded.name,role=excluded.role,password=excluded.password,active=excluded.active,rank=excluded.rank,first_login=excluded.first_login,email=excluded.email').bind(rg,String(b.name).slice(0,150),b.role,pw,b.active?1:0,String(b.rank??old?.rank??'').slice(0,60),chosen===rg?true:old?.first_login||false,email),...(emailChanged?[db().prepare('DELETE FROM livros.password_resets WHERE rg=?').bind(rg)]:[]),db().prepare('DELETE FROM sessions WHERE rg=?').bind(rg),db().prepare('INSERT INTO admin_log(actor,action,updated) VALUES(?,?,?)').bind(u.rg,`Usuário ${rg}: perfil ${b.role}; ativo ${!!b.active}; senha alterada ${!!b.password}; e-mail alterado ${emailChanged}`,new Date().toISOString())]);return json({ok:true});}
- if(!['save','sign','review','discardOfficerDraft'].includes(op))fail('Operação desconhecida.');
+ if(!['save','sign','review'].includes(op))fail('Operação desconhecida.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(b.date)||isNaN(Date.parse(b.date))||new Date(b.date).toISOString().slice(0,10)!==b.date)fail('Data inválida.');
  const old=await db().prepare('SELECT * FROM books WHERE date=?').bind(b.date).first<any>();
- if(op==='discardOfficerDraft'){
-  if(!old || old.version!==b.version) fail('O livro mudou. Reabra o serviço para ver a versão atual.',409);
-  if(old.author!==u.rg && u.role!=='admin') fail('Somente o autor ou a administração pode descartar o rascunho.',403);
-  const discarded=await db().prepare(`
-   WITH removed AS (
-    DELETE FROM livros.books AS book
-    WHERE date=? AND version=? AND author=? AND status='Rascunho'
-      AND signature IS NULL AND review IS NULL
-      AND NOT EXISTS (SELECT 1 FROM livros.revisions r WHERE r.date=book.date
-                      AND (r.status<>'Rascunho' OR r.signature IS NOT NULL OR r.review IS NOT NULL))
-    RETURNING date,author,version
-   )
-   INSERT INTO admin_log(actor,action,updated)
-   SELECT ?, 'Rascunho do Oficial de Dia descartado: ' || date ||
-             ' · autor RG ' || author || ' · v' || version ||
-             ' · motivo: não sou o responsável', ?
-   FROM removed RETURNING id
-  `).bind(b.date,b.version,old.author,u.rg,new Date().toISOString()).first();
-  if(!discarded) fail('Só é possível descartar um rascunho sem assinatura, conferência ou versão anterior assinada.',409);
-  return json({ok:true});
- }
  if(!old && b.version!==0) fail('Este rascunho foi descartado. Reabra o serviço para começar novamente.',409);
  if(old?.status==='Conferido')fail('O livro já foi conferido e está bloqueado.',409);
  if(old&&old.version!==b.version)fail('Outra alteração foi salva. Reabra o livro para carregar a versão atual.',409);
