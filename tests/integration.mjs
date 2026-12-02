@@ -230,6 +230,12 @@ await import('./personnel-events.mjs');
  for(const title of ['13 DE NOVEMBRRO DE 2026','13 DE NOVEM BRO DE 2026','13 DE NOV DE 2026','13/11/2026'])
   assert.equal(serviceHeaderDate('SERVICO PARA O DIA '+title),'2026-11-13');
  assert.equal(serviceHeaderDate('SERVICO PARA O DIA 31/11/2026'),'');
+ // Escala real de 01/12/2026: palavras trocadas no cabeçalho.
+ for(const h of ['SERVIÇO PARA O DIA DE 01 DEZEMBRO DE 2026 (TERÇA - FEIRA)','SERVICO PARA O DIA 01 DEZEMBRO 2026','SERVICO PARA O DIA 1º DE DEZEMBRO DE 2026','SERVICO PARA O DIA 01 DE DEZEMBRO DE 2026'])assert.equal(serviceHeaderDate(h),'2026-12-01',h);
+ assert.equal(documentServiceDate('01 DE DEZEMBRO\nSERVIÇO PARA O DIA DE 01 DEZEMBRO DE 2026 (TERÇA - FEIRA)\nEm, 01 De Dezembro De 2026'),'2026-12-01');
+ assert.equal(serviceHeaderDate('SERVICO PARA O DIA DE 02 DEZEMBRO DE 2026'),'2026-12-02');
+ assert.equal(serviceHeaderDate('SERVICO PARA O DIA DE 31 NOVEMBRO DE 2026'),'','data impossível continua recusada');
+ assert.equal(serviceHeaderDate('SERVICO PARA O DIA 01 OUTUBRO DE 2026'),'2026-10-01');
  assert.equal(serviceHeaderDate('OBSERVACAO 13/11/2026'),'');
  assert.equal(serviceHeaderDate('SERVICO PARA O DIA 13/11/2026 SERVICO PARA O DIA 12/11/2026'),'');
  assert.equal(serviceHeaderDate('SERVICO PARA O DIA 12/11/2026'),'2026-11-12');

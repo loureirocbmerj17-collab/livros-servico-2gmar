@@ -28,7 +28,8 @@ function monthNumber(raw:string){const token=normalize(raw).replace(/[^A-Z]/g,''
  const near=months.map((m,i)=>({m,i})).filter(({m})=>{if(token.length<5)return false;const a=token,b=m;const d=Array.from({length:a.length+1},(_,i)=>Array.from({length:b.length+1},(_,j)=>i===0?j:j===0?i:0));for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]<=1;});return near.length===1?near[0].i+1:0;
 }
 export function serviceHeaderDate(text:string){const n=normalize(text),dates:string[]=[];
- for(const hit of n.matchAll(/SERVICO PARA O DIA\s*:?\s*(\d{1,2})(?:\s+DE\s+([A-Z ]+?)\s+(?:DE\s+)?(20\d{2})|[/.\-](\d{1,2})[/.\-](20\d{2}))/g)){const day=Number(hit[1]),month=hit[2]?monthNumber(hit[2]):Number(hit[4]),year=Number(hit[3]||hit[5]);const value=year+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0');if(!month||month>12||day<1||day>new Date(Date.UTC(year,month,0)).getUTCDate())return '';dates.push(value);}
+ // Aceita variações de digitação: "DIA 01 DE DEZEMBRO", "DIA DE 01 DEZEMBRO", "DIA 1º DE DEZEMBRO".
+ for(const hit of n.matchAll(/SERVICO PARA O DIA\s*:?\s*(?:DE\s+)?(\d{1,2})[º°]?(?:\s+(?:DE\s+)?([A-Z ]+?)\s+(?:DE\s+)?(20\d{2})|[/.\-](\d{1,2})[/.\-](20\d{2}))/g)){const day=Number(hit[1]),month=hit[2]?monthNumber(hit[2]):Number(hit[4]),year=Number(hit[3]||hit[5]);const value=year+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0');if(!month||month>12||day<1||day>new Date(Date.UTC(year,month,0)).getUTCDate())return '';dates.push(value);}
  return dates.length&&new Set(dates).size===1?dates[0]:'';
 }
 // A missing day may be recovered only from the document title, never from observations.
