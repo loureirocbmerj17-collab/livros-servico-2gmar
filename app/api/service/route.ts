@@ -10,7 +10,7 @@ import {supervisorGet,supervisorPost} from '../../supervisor-server';
 import {ssmtGet,ssmtPost} from '../../ssmt-server';
 import {nauticalGet,nauticalPost} from '../../nautica-server';
 import {personLabel} from '../../person-label';
-import {normalizeRg,assignmentRg,canSignAssigned,dependencies} from '../../service-policy';
+import {normalizeRg,assignmentRg,canSignAssigned,dependencies,dependencyStatus,dependencySummary} from '../../service-policy';
 import { makeMonthlyPdf } from '../../monthly-pdf';
 import { loadSisgeo } from '../../sisgeo';
 import { database } from '../../../lib/database';
@@ -27,6 +27,10 @@ import { DEFAULT_FOLDER, folderId, loadScale } from '../../scale';
 export const dynamic='force-dynamic';
 const db=()=>database;
 async function loadUnitScale(date:string){const [folder,people]=await Promise.all([db().prepare('SELECT value FROM settings WHERE key=?').bind('scaleFolder').first<any>(),db().prepare('SELECT rg,name,rank FROM users WHERE active=1').all()]);return loadScale(folder?.value||DEFAULT_FOLDER,date,people.results);}
+async function officerBookWithCurrentVistos(book:any){
+ const rows=(await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(book.date).all()).results;
+ return {...book,currentDependencySummary:dependencySummary(dependencies(rows,book.author))};
+}
 const nauticalContext=()=>({db:db(),check,hash,downloadPdf,scale:loadUnitScale});
 const clean=(u:any)=>({rg:u.rg,name:u.name,role:u.role,active:u.active,rank:u.rank,firstLogin:u.first_login,email:u.email||'',needsProfile:needsProfile(u),nauticaChief:!!u.nautica_chief,ssmtChief:!!u.ssmt_chief});
 const json=(v:any,status=200,extra:any={})=>v instanceof Response?v:Response.json(v,{status,headers:{'Cache-Control':'no-store',...extra}});
@@ -55,7 +59,7 @@ export async function GET(req:Request){try{
  if(op==='monthPdf'&&url.searchParams.get('type')==='nautica')return json(await nauticalGet('nauticalMonthPdf',u,url,nauticalContext()));
  if(u.role==='enlisted')fail('Este acesso é restrito aos oficiais.',403);
  if(op==='personnelDirectory')return json((await db().prepare('SELECT rg,name,rank FROM users WHERE active=1 ORDER BY name').all()).results);
- if(op==='dependencies'){const book=await db().prepare('SELECT author FROM books WHERE date=?').bind(url.searchParams.get('date')).first<any>();const rows=(await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(url.searchParams.get('date')).all()).results;return json(dependencies(rows,book?.author||''));}
+ if(op==='dependencies'){const book=await db().prepare('SELECT author FROM books WHERE date=?').bind(url.searchParams.get('date')).first<any>();const rows=(await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(url.searchParams.get('date')).all()).results;return json(dependencies(rows,book?.author||u.rg));}
  if(op==='scaleConfig'){const row=await db().prepare('SELECT value FROM settings WHERE key=?').bind('scaleFolder').first<any>();return json({folder:row?.value||DEFAULT_FOLDER});}
  if(op==='users'){if(u.role!=='admin')fail('Acesso restrito à administração.',403);return json((await db().prepare('SELECT rg,name,rank,role,active,email FROM users ORDER BY name').all()).results);}
  if(op==='reviewQueue'){
@@ -66,16 +70,16 @@ export async function GET(req:Request){try{
   const attestations=(await db().prepare('SELECT * FROM livros.service_attestations WHERE date LIKE ?').bind(month+'-%').all()).results;
   return json(books.map((book:any)=>{
    const deps=dependencies(attestations.filter((a:any)=>a.date===book.date),book.author);
-   const reasons=[...(book.status==='Rascunho'?['Aguardando assinatura do Oficial de Dia.']:[]),...(book.author===u.rg?['Outro subcomandante deve conferir este livro.']:[]),...deps.filter(d=>!d.complete).map(d=>'Pendente: '+d.name)];
+   const reasons=[...(book.status==='Rascunho'?['Aguardando assinatura do Oficial de Dia.']:[]),...(book.author===u.rg?['Outro subcomandante deve conferir este livro.']:[]),...deps.filter(d=>!d.complete).map(d=>d.name+': '+dependencyStatus(d))];
    return {...book,dependencies:deps,reasons:book.status==='Conferido'?[]:reasons,group:book.status==='Conferido'?'reviewed':book.status==='Assinado'&&!reasons.length?'ready':'pending'};
   }));
  }
  if(op==='list')return json((await db().prepare('SELECT date,author,author_name,version,status,updated FROM books ORDER BY date DESC').all()).results);
  const date=url.searchParams.get('date');
- if(op==='monthPdf'){if((url.searchParams.get('type')||'officer')!=='officer')fail('Este tipo de livro ainda não está disponível.',400);const month=url.searchParams.get('month')||'';if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Mês inválido.');const records=(await db().prepare('SELECT date,author,author_name,status,version,data,signature,review,updated FROM books WHERE date LIKE ? ORDER BY date').bind(month+'-%').all()).results;if(!records.length)fail('Nenhum livro salvo neste mês.',404);const bytes=await makeMonthlyPdf(month,records,undefined,makePdf);return downloadPdf(bytes,`Livro-Oficial-${month}.pdf`);}
+ if(op==='monthPdf'){if((url.searchParams.get('type')||'officer')!=='officer')fail('Este tipo de livro ainda não está disponível.',400);const month=url.searchParams.get('month')||'';if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Mês inválido.');const records=(await db().prepare('SELECT date,author,author_name,status,version,data,signature,review,updated FROM books WHERE date LIKE ? ORDER BY date').bind(month+'-%').all()).results;if(!records.length)fail('Nenhum livro salvo neste mês.',404);const attestations=(await db().prepare('SELECT * FROM livros.service_attestations WHERE date LIKE ?').bind(month+'-%').all()).results;const books=records.map((book:any)=>({...book,currentDependencySummary:dependencySummary(dependencies(attestations.filter((row:any)=>row.date===book.date),book.author))}));const bytes=await makeMonthlyPdf(month,books,undefined,makePdf);return downloadPdf(bytes,`Livro-Oficial-${month}.pdf`);}
  if(op==='book'){const book=await db().prepare("SELECT b.date,b.author,b.author_name,b.version,b.status,b.data,b.signature,b.review,b.updated,(b.status='Rascunho' AND b.signature IS NULL AND b.review IS NULL AND NOT EXISTS (SELECT 1 FROM livros.revisions r WHERE r.date=b.date AND (r.status<>'Rascunho' OR r.signature IS NOT NULL OR r.review IS NOT NULL))) AS discardable FROM books b WHERE b.date=?").bind(date).first<any>();return json(book?{...book,data:JSON.parse(book.data)}:null);}
  if(op==='history')return json((await db().prepare('SELECT version,actor,updated,status,data,signature,review FROM revisions WHERE date=? ORDER BY version DESC').bind(date).all()).results);
- if(op==='pdf'){const version=url.searchParams.get('version');const b=await db().prepare(version?"SELECT r.*, CASE WHEN r.status='Rascunho' THEN r.actor ELSE b.author END AS author, CASE WHEN r.status='Rascunho' AND b.author IS DISTINCT FROM r.actor THEN trim(concat_ws(' ',u.rank,u.name)) ELSE b.author_name END AS author_name FROM revisions r LEFT JOIN books b ON b.date=r.date LEFT JOIN users u ON u.rg=r.actor WHERE r.date=? AND r.version=?":'SELECT * FROM books WHERE date=?').bind(...(version?[date,Number(version)]:[date])).first<any>();if(!b)fail('PDF não encontrado.',404);const bytes=Uint8Array.from(atob(await makePdf(b)),c=>c.charCodeAt(0));return downloadPdf(bytes,`Livro-Oficial-${date}${version?'-v'+Number(version):''}.pdf`);}
+ if(op==='pdf'){const version=url.searchParams.get('version');const b=await db().prepare(version?"SELECT r.*, CASE WHEN r.status='Rascunho' THEN r.actor ELSE b.author END AS author, CASE WHEN r.status='Rascunho' AND b.author IS DISTINCT FROM r.actor THEN trim(concat_ws(' ',u.rank,u.name)) ELSE b.author_name END AS author_name FROM revisions r LEFT JOIN books b ON b.date=r.date LEFT JOIN users u ON u.rg=r.actor WHERE r.date=? AND r.version=?":'SELECT * FROM books WHERE date=?').bind(...(version?[date,Number(version)]:[date])).first<any>();if(!b)fail('PDF não encontrado.',404);const bytes=Uint8Array.from(atob(await makePdf(version?b:await officerBookWithCurrentVistos(b))),c=>c.charCodeAt(0));return downloadPdf(bytes,`Livro-Oficial-${date}${version?'-v'+Number(version):''}.pdf`);}
  fail('Operação desconhecida.',404);
  }catch(e:any){if(!e.status)console.error('service_failure',{code:typeof e.code==='string'&&/^[A-Z0-9_]{1,60}$/.test(e.code)?e.code:'UNKNOWN'});return json({error:e.status?e.message:'Não foi possível concluir a operação. Tente novamente ou contate a administração.'},e.status||500);}}
 export async function POST(req:Request){try{
@@ -188,9 +192,9 @@ export async function POST(req:Request){try{
  if(assignmentRg(data.crew[0])!==u.rg)fail('O RG do Oficial de Dia no livro deve ser o mesmo do usuário. Use Solucionar responsabilidade para registrar uma substituição.',403);
  let assigned=false;try{const folder=await db().prepare('SELECT value FROM settings WHERE key=?').bind('scaleFolder').first<any>();assigned=canSignAssigned('officer',(await loadUnitScale(b.date)).crew,u.rg);}catch{}
  if(!assigned&&!events.length)fail('Não foi possível confirmar seu RG como Oficial de Dia na escala. Use Solucionar responsabilidade e registre a justificativa.',403);
- const deps=dependencies((await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(b.date).all()).results,u.rg);data.dependencySummary=deps.map(d=>`${d.name}: ${d.complete?'conferido pelo Oficial de Dia':'PENDENTE de assinatura e conferência pelo Oficial de Dia'}`).join('\n');
+ const deps=dependencies((await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(b.date).all()).results,u.rg);data.dependencySummary=dependencySummary(deps);
  }
- if(op==='review'){const deps=dependencies((await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(b.date).all()).results,old.author);if(deps.some(d=>!d.complete))fail('Conferência bloqueada. Livros pendentes de visto do Oficial de Dia: '+deps.filter(d=>!d.complete).map(d=>d.name).join(', '),409);}
+ if(op==='review'){const deps=dependencies((await db().prepare('SELECT * FROM livros.service_attestations WHERE date=?').bind(b.date).all()).results,old.author);if(deps.some(d=>!d.complete))fail('Conferência bloqueada. '+deps.filter(d=>!d.complete).map(d=>d.name+': '+dependencyStatus(d)).join('. '),409);}
  if(op==='sign'){if(!readDrawing(b.drawing))fail('Desenhe sua assinatura antes de confirmar.');data.signatureDrawing=b.drawing;const issues=validateBook(data);if(issues.length)fail(issues.join(' '));}
  if(op==='sign'||op==='review'){if(!b.password||!await check(b.password,u.password))fail('Confirme sua senha para assinar.',401);}
  const now=new Date().toISOString(),digest=await hash(JSON.stringify(data));

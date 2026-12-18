@@ -5,5 +5,27 @@ export function captureScale(scale:any){return {date:scale.serviceDate||'',sourc
 export function assignmentRg(value:string){const numbers=String(value||'').match(/\b\d{4,8}\b/g)||[];return numbers.length===1?normalizeRg(numbers[0]):'';}
 export function nauticalAssignments(rows:string[]){return rows.flatMap(row=>row.split(/\s*\/\s*/)).map(v=>v.trim()).filter(v=>assignmentRg(v));}
 export function canSignAssigned(type:string,crew:string[],rg:string,adjuntosDaEscala:string[]=[]){if(type==='adjunto')return adjuntosDaEscala.some(value=>assignmentRg(value)===normalizeRg(rg));if(type==='nautica')return nauticalAssignments(crew.slice(8,11)).some(value=>assignmentRg(value)===normalizeRg(rg));const indexes=type==='officer'?[0]:type==='supervisor'?[5]:type==='nautica'?[8,9,10]:type==='ssmt'?[12,13]:[];return indexes.some(i=>assignmentRg(crew[i])===normalizeRg(rg));}
-function chiefComplete(row:any,type:string){if(!['nautica','ssmt'].includes(type))return true;try{return !!JSON.parse(row?.officer_signature||'{}').chief?.attestation;}catch{return false;}}
-export function dependencies(rows:any[],officer:string){return serviceBooks.map(b=>{const row=rows.find(r=>r.book_type===b.id);return {...b,complete:!!(row?.signature&&row?.officer_signature&&row.officer_rg===officer&&chiefComplete(row,b.id)),version:row?.version||null};});}
+export function dependencies(rows:any[],officer:string){
+ return serviceBooks.map(book=>{
+  const row=rows.find(r=>r.book_type===book.id);
+  const requiresChief=book.id==='nautica'||book.id==='ssmt';
+  const officerComplete=!!(officer&&row?.signature&&row?.officer_signature&&row.officer_rg===officer);
+  let chiefComplete=false;
+  if(requiresChief&&row?.signature){
+   try{chiefComplete=!!JSON.parse(row.officer_signature||'{}')?.chief?.attestation;}catch{}
+  }
+  return {...book,officerComplete,chiefComplete,requiresChief,complete:officerComplete&&(!requiresChief||chiefComplete),version:row?.version||null};
+ });
+}
+
+type ServiceDependency=ReturnType<typeof dependencies>[number];
+
+export function dependencyStatus(book:ServiceDependency){
+ const officer=book.officerComplete?'Visto do Oficial de Dia registrado':'Visto do Oficial de Dia pendente';
+ if(!book.requiresChief)return officer;
+ return officer+(book.chiefComplete?' · Conferência da chefia registrada':' · Conferência da chefia pendente');
+}
+
+export function dependencySummary(books:ServiceDependency[]){
+ return books.map(book=>book.name+': '+dependencyStatus(book)).join('\n');
+}

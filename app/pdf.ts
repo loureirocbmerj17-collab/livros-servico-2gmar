@@ -54,6 +54,7 @@ export async function makePdf(book:any){
  block('12','OCORRÊNCIAS',d.occurrences,50);
  block('13','OUTRAS OBSERVAÇÕES',d.notes,60);
  if(d.assignmentAudit)block('REGISTRO','RETIFICAÇÃO DE RESPONSABILIDADE',d.assignmentAudit,45);
+ if(book.currentDependencySummary)block('VISTOS','OUTROS LIVROS: SITUAÇÃO NA EMISSÃO DO PDF',book.currentDependencySummary,60);
  if(d.dependencySummary)block('CONTROLE','OUTROS LIVROS: SITUAÇÃO NA ASSINATURA DO AUTOR',d.dependencySummary,60);
  ensure(202+10*(wrap(book.signature||'Pendente.',CW-20,regular,7).length+wrap(book.review||'Pendente.',CW-20,regular,7).length),'Encerramento e assinaturas');await drawAttachments({doc,regular,bold,page:()=>page,y:()=>y,setY:v=>{y=v;},ensure,section},book,'officer');
  section('VISTO','ENCERRAMENTO E ASSINATURAS');

@@ -31,7 +31,9 @@ export async function makeSsmtPdf(book:any){
  const eq=(id:string)=>d.inventory.find((e:any)=>e.id===id)?.prefix||id||'Não informado';
  const person=(rg:string)=>(d.personnel?.find((p:any)=>p.rg===rg)?.name||d.operators.find((p:any)=>p.rg===rg)?.name||'Militar')+' / RG '+rg;
  newPage('Barra da Tijuca | Serviço de 24 horas');
- table(['SERVIÇO','PASSAGEM','SITUAÇÃO / VERSÃO'],[[dateBR(book.date),dateBR(d.endDate),`${book.status} / v${book.version}`]],[160,160,CW-320]);
+ const review=book.review?JSON.parse(book.review):null;
+ const status=book.status==='Assinado'&&review?.rg?'Assinado · Visto do Oficial de Dia registrado':book.status;
+ table(['SERVIÇO','PASSAGEM','SITUAÇÃO / VERSÃO'],[[dateBR(book.date),dateBR(d.endDate),`${status} / v${book.version}`]],[160,160,CW-320]);
  section('01','MOTORISTAS DO SERVIÇO');
  table(['MILITAR','RG','FUNÇÃO / JORNADA'],d.operators.map((p:any)=>[p.name,p.rg,p.rg===d.responsible?'Responsável / 24h':'Motorista / 24h']),[270,80,CW-350]);
  if(d.carryDate)block('BASE','CONTINUIDADE DO SERVIÇO',`Condições e pendências recuperadas de ${dateBR(d.carryDate)}. Revisão pelo responsável: ${d.confirmed?'confirmada':'pendente'}.`,35);
@@ -40,7 +42,7 @@ export async function makeSsmtPdf(book:any){
  table(['VIATURA / OP-INOP','LOCAL / HODÔMETRO','CONDUTOR / SISGEO'],d.inventory.map((v:any)=>[v.prefix+' / '+(v.condition||'Pendente'),v.location+'\n'+(v.unavailable?'Leitura indisponível: '+v.unavailableReason:v.hours+' km')+(v.note?'\n'+v.note:''),(v.driver?person(v.driver):'Sem condutor informado')+'\nSISGEO: '+(v.sisgeo===true?'Conferido':v.sisgeo===false?'Não conferido':'Não informado')]),[115,210,CW-325]);
  block('03','OCORRÊNCIAS, MANUTENÇÕES E DEMAIS ALTERAÇÕES',d.observations||'Sem alterações registradas.',80);
  if(d.assignmentAudit)block('AUDIT','RETIFICAÇÃO DA RESPONSABILIDADE',d.assignmentAudit,40);
- const review=book.review?JSON.parse(book.review):null;
+
  if(review?.assignmentAudit)block('AUDIT','RETIFICAÇÃO DO OFICIAL DE DIA',review.assignmentAudit,40);
  ensure(330,'Assinaturas e encerramento');await drawAttachments({doc,regular,bold,page:()=>page,y:()=>y,setY:v=>{y=v;},ensure,section},book,'ssmt');
  section('10','ASSINATURAS E CONFERÊNCIA');
