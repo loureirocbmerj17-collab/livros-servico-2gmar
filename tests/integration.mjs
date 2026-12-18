@@ -101,7 +101,34 @@ data.personnelManual='Relato anterior';data.absencesManual='Observação anterio
 await post('save',{date,version:0,data});
 assert.match((await (await get('op=book&date='+date)).json()).data.absences,/08:35/);await post('sign',{date,version:1,data,password},400);await post('sign',{date,version:1,data:{...data,crew:['OUTRO RG 99997',...data.crew.slice(1)]},password,drawing},403);globalThis.scaleCrew=null;await post('sign',{date,version:1,data,password,drawing},403);await post('resolveAssignment',{date,password,reason:'Permuta autorizada para assumir este serviço.'});await post('sign',{date,version:1,data,password,drawing});assert.match((await sql.query('SELECT data FROM livros.books WHERE date=$1',[date])).rows[0].data,/Permuta autorizada/);await assert.rejects(sql.query('DELETE FROM livros.assignment_events'));
 await post('save',{date,version:1,data},409);await post('save',{date,version:2,data});await post('sign',{date,version:3,data,password,drawing});
-await post('login',{rg:'99997',password});await post('save',{date,version:4,data},403);await post('review',{date,version:4,password},409);for(const type of ['supervisor','adjunto','nautica','ssmt'])await sql.query('INSERT INTO livros.service_attestations VALUES($1,$2,1,$3,$4,$3,$4)',[date,type,'99998',JSON.stringify({chief:{attestation:'test-chief'},rg:'99998',attestation:'test-officer'})]);await post('review',{date,version:4,password});
+await post('login',{rg:'99997',password});
+await post('save',{date,version:4,data},403);
+await post('review',{date,version:4,password},409);
+for(const type of ['supervisor','adjunto','nautica','ssmt']){
+ const officerReview=JSON.stringify({rg:'99998',attestation:'test-officer'});
+ await sql.query('INSERT INTO livros.service_attestations VALUES($1,$2,1,$3,$4,$3,$4)',[date,type,'99998',officerReview]);
+}
+const recordedVistos=await (await get('op=dependencies&date='+date)).json();
+assert.deepEqual(recordedVistos.map(d=>[d.id,d.officerComplete,d.complete]),[
+ ['supervisor',true,true],['adjunto',true,true],['nautica',true,false],['ssmt',true,false]
+]);
+const {extractText}=await import('unpdf');
+const pdfText=async query=>{
+ const response=await get(query);
+ assert.equal(response.status,200);
+ return (await extractText(new Uint8Array(await response.arrayBuffer()),{mergePages:true})).text;
+};
+for(const query of ['op=pdf&date='+date,'op=monthPdf&month=2026-10']){
+ const text=await pdfText(query);
+ assert.match(text,/SITUAÇÃO NA EMISSÃO DO PDF/);
+ assert.match(text,/SSMT: Visto do Oficial de Dia registrado.*Conferência da chefia pendente/);
+ assert.match(text,/Náutica: Visto do Oficial de Dia registrado.*Conferência da chefia pendente/);
+ assert.match(text,/Adjunto: Visto do Oficial de Dia registrado/);
+}
+assert.doesNotMatch(await pdfText('op=pdf&date='+date+'&version=4'),/SITUAÇÃO NA EMISSÃO DO PDF/);
+await post('review',{date,version:4,password},409);
+await sql.query("UPDATE livros.service_attestations SET officer_signature=$1 WHERE date=$2 AND book_type IN ('nautica','ssmt')",[JSON.stringify({chief:{attestation:'test-chief'},rg:'99998',attestation:'test-officer'}),date]);
+await post('review',{date,version:4,password});
 await post('login',{rg:'99998',password});await post('save',{date,version:5,data},409);
 await assert.rejects(sql.query("UPDATE livros.books SET status='Rascunho'"));await assert.rejects(sql.query('DELETE FROM livros.books'));await assert.rejects(sql.query("UPDATE livros.revisions SET status='Rascunho'"));await assert.rejects(sql.query('DELETE FROM livros.revisions'));
 const rev=(await sql.query('SELECT * FROM livros.revisions ORDER BY version')).rows;assert.equal(rev.length,5);assert.equal(JSON.parse(rev[1].data).signatureDrawing,drawing);assert.equal(rev[2].signature,null);

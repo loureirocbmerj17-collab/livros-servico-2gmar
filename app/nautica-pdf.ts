@@ -31,7 +31,9 @@ export async function makeNauticalPdf(book:any){
  const eq=(id:string)=>d.inventory.find((e:any)=>e.id===id)?.prefix||id||'Não informado';
  const person=(rg:string)=>(d.personnel?.find((p:any)=>p.rg===rg)?.name||d.operators.find((p:any)=>p.rg===rg)?.name||'Militar')+' / RG '+rg;
  newPage('Barra da Tijuca | Serviço de 24 horas');
- table(['SERVIÇO','PASSAGEM','SITUAÇÃO / VERSÃO'],[[dateBR(book.date),dateBR(d.endDate),`${book.status} / v${book.version}`]],[160,160,CW-320]);
+ const review=book.review?JSON.parse(book.review):null;
+ const status=book.status==='Assinado'&&review?.rg?'Assinado · Visto do Oficial de Dia registrado':book.status;
+ table(['SERVIÇO','PASSAGEM','SITUAÇÃO / VERSÃO'],[[dateBR(book.date),dateBR(d.endDate),`${status} / v${book.version}`]],[160,160,CW-320]);
  section('01','MILITARES DA NÁUTICA');
  table(['MILITAR','RG','FUNÇÃO / JORNADA'],d.operators.map((p:any)=>[p.name,p.rg,p.rg===d.responsible?'Responsável / 24h':'Operador / 24h']),[270,80,CW-350]);
  if(d.carryDate)block('BASE','CONTINUIDADE DO SERVIÇO',`Condições e pendências recuperadas de ${dateBR(d.carryDate)}. Revisão pelo responsável: ${d.confirmed?'confirmada':'pendente'}.`,35);
@@ -51,7 +53,7 @@ export async function makeNauticalPdf(book:any){
  block('08','OCORRÊNCIAS OPERACIONAIS',d.occurrences.length?d.occurrences.map((r:any)=>`${r.time} | Evento: ${r.event||'Não gerado'} | ${eq(r.equipment)}${r.cancelled?' | CANCELADO':''}\n${r.description}\nQuesito: ${r.questio}${r.reason?' | '+r.reason:''}`).join('\n\n'):'Sem ocorrências registradas.',40);
  block('09','PASSAGEM DE SERVIÇO',`SISGEO: ${d.sisgeoChecklist||'Pendente'} | Responsável: ${d.sisgeoResponsible?person(d.sisgeoResponsible):'Não informado'}\nRádios: ${d.radios} | Carregadores: ${d.chargers} | Capas: ${d.covers}\nCartões no claviculário: ${d.fuelCards?'Sim':'Não'} | Chaves no claviculário: ${d.keys?'Sim':'Não'}\nDesativação: ${d.deactivation||'Não informada'}\n${d.observations}`,50);
  if(d.assignmentAudit)block('AUDIT','RETIFICAÇÃO DA RESPONSABILIDADE',d.assignmentAudit,40);
- const review=book.review?JSON.parse(book.review):null;
+
  if(review?.assignmentAudit)block('AUDIT','RETIFICAÇÃO DO OFICIAL DE DIA',review.assignmentAudit,40);
  ensure(330,'Assinaturas e encerramento');await drawAttachments({doc,regular,bold,page:()=>page,y:()=>y,setY:v=>{y=v;},ensure,section},book,'nautica');
  section('10','ASSINATURAS E CONFERÊNCIA');
