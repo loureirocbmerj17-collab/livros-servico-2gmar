@@ -291,5 +291,14 @@ await import('./personnel-events.mjs');
   await assert.rejects(loadSisgeo(date),{message:/Não foi possível conectar/,status:503});assert.equal(attempts,2);
   attempts=0;globalThis.fetch=async()=>{attempts++;return new Response(null,{status:302,headers:{Location:'/Sisgeo/Entrar'}});};
   await assert.rejects(loadSisgeo(date),/restringiu o acesso/);assert.equal(attempts,1);
+  // Servidor temporário (Vercel Sandbox): caminho padrão em produção.
+  attempts=0;globalThis.fetch=async()=>{attempts++;throw new TypeError('fetch failed');};
+  let sent;const viaSandbox=await loadSisgeo(date,undefined,async body=>{sent=JSON.parse(body);return Response.json(rows);});
+  assert.equal(viaSandbox.patch.prevention[0],'3');assert.equal(attempts,0);
+  assert.deepEqual(sent,{grupamento:'2GMAR,D3/M,D4/M,D5/M',dataInicio:date+' 00:00:00',dataFim:date+' 23:59:59',agrupado:false,evesp:'',somenteFechadas:false});
+  await assert.rejects(loadSisgeo(date,undefined,async()=>{throw Object.assign(new Error('payment_required'),{status:402});}),{message:/cota mensal gratuita/,status:503});assert.equal(attempts,0);
+  globalThis.fetch=async()=>{attempts++;return Response.json(rows);};
+  assert.equal((await loadSisgeo(date,undefined,async()=>{throw new Error('sandbox caiu');})).patch.prevention[0],'3');assert.equal(attempts,1,'falha da sandbox usa conexão direta como reserva');
+  await assert.rejects(loadSisgeo(date,undefined,async()=>new Response(null,{status:302})),/restringiu o acesso/);
  }finally{globalThis.fetch=previous;console.warn=warn;}
 }
