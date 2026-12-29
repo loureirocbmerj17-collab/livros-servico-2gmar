@@ -109,27 +109,27 @@ export async function loadSisgeo(date: string, freshConnection = queryWithFreshC
  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||isNaN(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new Error('Data inválida.');
  const body = JSON.stringify({grupamento:codes.join(','),dataInicio:date+' 00:00:00',dataFim:date+' 23:59:59',agrupado:false,evesp:'',somenteFechadas:false});
  if (sandboxQuery) {
-  let response: Response | undefined;
+  let response: Response;
   try { response = await sandboxQuery(body); }
   catch (error) {
    const failure = error as {code?: unknown, detail?: unknown, message?: unknown};
    console.warn('sisgeo_stats_sandbox_failure', {date, quota: quotaReached(error), code: safeCode(failure?.code) ?? 'UNKNOWN', detail: typeof failure?.detail === 'string' ? failure.detail : String(failure?.message ?? '').slice(0, 200)});
-   if (quotaReached(error)) throw sisgeoUnavailable('A cota mensal gratuita do servidor temporário de consulta ao SisGeO acabou. Preencha manualmente; a importação volta no próximo ciclo.');
+   if (quotaReached(error)) throw sisgeoUnavailable('A cota mensal gratuita do servidor temporário de consulta ao SisGeO acabou. Preencha manualmente ou cole a mensagem; a importação volta no próximo ciclo.');
+   throw sisgeoUnavailable('Não foi possível consultar o SisGeO agora. Tente novamente, preencha manualmente ou cole a mensagem.');
   }
-  if (response) {
-   const type = response.headers.get('content-type') ?? '';
-   if (response.ok && type.includes('application/json')) {
-    let rows: unknown;
-    try { rows = JSON.parse(await response.text()); }
-    catch { throw sisgeoUnavailable('O SisGeO retornou uma resposta inválida. Preencha manualmente.'); }
-    return parseSisgeo(rows, date);
-   }
-   console.warn('sisgeo_stats_sandbox_status', {date, status: response.status});
-   if ([401, 403].includes(response.status) || (response.status >= 300 && response.status < 400)) throw sisgeoUnavailable('O SisGeO restringiu o acesso à consulta. Preencha manualmente.');
-   if (!retryableStatus.has(response.status) && response.status !== 0) throw sisgeoUnavailable('O SisGeO não retornou as estatísticas. Tente novamente ou preencha manualmente.');
+  const type = response.headers.get('content-type') ?? '';
+  if (response.ok && type.includes('application/json')) {
+   let rows: unknown;
+   try { rows = JSON.parse(await response.text()); }
+   catch { throw sisgeoUnavailable('O SisGeO retornou uma resposta inválida. Preencha manualmente ou cole a mensagem.'); }
+   return parseSisgeo(rows, date);
   }
-  // Falha da sandbox ou erro temporário do SisGeO: tenta a conexão direta como reserva.
+  await response.body?.cancel().catch(() => {});
+  console.warn('sisgeo_stats_sandbox_status', {date, status: response.status});
+  if ([401, 403].includes(response.status) || (response.status >= 300 && response.status < 400)) throw sisgeoUnavailable('O SisGeO restringiu o acesso à consulta. Preencha manualmente ou cole a mensagem.');
+  throw sisgeoUnavailable('O SisGeO não retornou as estatísticas. Tente novamente, preencha manualmente ou cole a mensagem.');
  }
+ // Sem servidor temporário (desenvolvimento, testes ou SISGEO_SANDBOX=off): conexão direta.
  // The upstream POST only reads statistics. Retry a transport failure or temporary gateway response once.
  let useFreshConnection = false;
  for (let attempt = 1; attempt <= 2; attempt++) {
