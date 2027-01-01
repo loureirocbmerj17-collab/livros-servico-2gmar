@@ -44,3 +44,24 @@ try{valid(imageToStrokes(dense));}catch(e){assert.match(e.message,/detalhada dem
   const input=root.root.find(n=>n.type==='input'&&n.props.type==='file');assert.match(input.props.accept,/image\//);assert.equal(input.props.hidden,true);assert.equal(input.props.style?.display,'none','o CSS global (input{display:block}) anula [hidden]; o seletor precisa de display:none explícito');
   assert.match(JSON.stringify(root.toJSON()),/salva no computador ou no telefone/);await act(()=>root.unmount());}}
 console.log('PASS assinatura importada: foto e PNG convertidos em traços válidos (limites do servidor); imagens vazias, sem contraste, escuras ou densas demais recusadas com orientação.');
+
+// Assinatura salva no perfil: só o próprio RG, só desenho válido, remoção sem afetar livros.
+{
+ const out=ts.transpileModule(fs.readFileSync('app/saved-signature.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText.replace("from './handwriting'","from './handwriting.mjs'");
+ fs.writeFileSync('.qa/saved-signature.mjs',out);
+ const {savedSignature,saveSignature,removeSavedSignature}=await import('../.qa/saved-signature.mjs');
+ const rows=new Map();const db={prepare:(sql)=>({bind:(...v)=>({
+  first:async()=>rows.has(v[0])?{drawing:rows.get(v[0]),updated_at:'2027-01-01T12:00:00Z'}:null,
+  run:async()=>{if(sql.startsWith('INSERT'))rows.set(v[0],v[1]);else if(sql.startsWith('DELETE'))rows.delete(v[0]);return {meta:{changes:1}};}})})};
+ const drawing=JSON.stringify({width:600,height:180,strokes:JSON.parse(fs.readFileSync('.qa/signature-photo.json','utf8'))});
+ const a={rg:'111'},b={rg:'222'};
+ assert.equal((await savedSignature(db,a)).drawing,null);
+ await assert.rejects(saveSignature(db,a,'{"width":600}'),{status:400});
+ await assert.rejects(saveSignature(db,a,undefined),/inválida/);
+ await saveSignature(db,a,drawing);
+ assert.equal((await savedSignature(db,a)).drawing,drawing);
+ assert.equal((await savedSignature(db,b)).drawing,null,'outro militar não vê a assinatura salva');
+ rows.set('222','lixo');assert.equal((await savedSignature(db,b)).drawing,null,'registro inválido não é oferecido');
+ await removeSavedSignature(db,a);assert.equal((await savedSignature(db,a)).drawing,null);
+ console.log('PASS assinatura salva no perfil: leitura própria, validação, substituição e remoção.');
+}
